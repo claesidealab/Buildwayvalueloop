@@ -6,6 +6,7 @@
  *   gate  = with actuals: green when realised ≥ 90% of plan to date, amber ≥ 70%, red below;
  *           without actuals: the stored light
  */
+import { computeNativeValue, type NativeDesign } from "./native";
 import type { Gate, Stage } from "./types";
 import { computeValueCase } from "./value-model";
 import { plannedForMonth, scenarioFlowForProcess, type ScenarioFlow, type StrategyPlan } from "./strategy";
@@ -42,12 +43,14 @@ export interface MeasureBasis {
 
 /** One plan for a process, used by the monitor, the overview and gate checks alike. */
 export function measureBasis(
-  p: { id: string; steps: StepDefinition[]; design: ProcessDesign; assumptions: Assumptions; baseline: Baseline | null },
+  p: { id: string; steps: StepDefinition[]; design: ProcessDesign; assumptions: Assumptions; baseline: Baseline | null; native?: NativeDesign | null },
   strategy: StrategyPlan | null,
 ): MeasureBasis {
   const assumptions = p.baseline?.assumptions ?? p.assumptions;
   const vc = computeValueCase(p.baseline?.steps ?? p.steps, p.baseline?.design ?? p.design, assumptions);
-  const net = p.baseline?.net ?? vc.net;
+  // Before a baseline, a process whose team chose the AI-native design is planned on that design.
+  const nativeNet = !p.baseline && p.native?.useForValueCase ? computeNativeValue(p.native, assumptions, vc.asIsHours).net : null;
+  const net = p.baseline?.net ?? nativeNet ?? vc.net;
   const link = strategy ? scenarioFlowForProcess(strategy, p.id) : null;
   const entry = link ? { goLive: link.entry.goLive, rampMonths: link.entry.rampMonths } : null;
   return {

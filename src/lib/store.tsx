@@ -44,6 +44,11 @@ interface Store {
   /** Add reviewed steps and arrows in one go (AI draft or BPMN file). */
   importMap: (processId: string, body: MapImport) => Promise<boolean>;
   saveAgent: (processId: string, step: string, rec: Omit<import("@/domain/agents").AgentRecord, "step">) => void;
+  /** Save the AI-native design. Shows at once; saved shortly after the last change. */
+  saveNative: (processId: string, design: import("@/domain/native").NativeDesign) => void;
+  deleteNative: (processId: string) => void;
+  /** Ask Claude for a proposal; resolves with the design (not saved), or throws with the server's message. */
+  proposeNative: (processId: string, notes: string) => Promise<import("@/domain/native").NativeDesign>;
   /** Import OTLP/JSON telemetry; resolves with a summary, or throws with the server's message. */
   importTelemetry: (processId: string, otlp: string) => Promise<TelemetrySummary>;
 }
@@ -186,6 +191,17 @@ export function WorkspaceProvider({ slug, children }: { slug: string; children: 
       patchProcess(pid, (p) => ({ ...p, agents: [...p.agents.filter((a) => a.step !== step), { ...rec, step }] })),
       () => call("PUT", `${base}/processes/${pid}/agents/${step}`, rec),
     ),
+    saveNative: (pid, design) => {
+      setState((s) => (s ? patchProcess(pid, (p) => ({ ...p, native: design }))(s) : s));
+      const t = `${pid}:native`;
+      clearTimeout(timers.current.get(t));
+      timers.current.set(t, setTimeout(() => mutate((s) => s, () => call("PUT", `${base}/processes/${pid}/native`, design)), 400));
+    },
+    deleteNative: (pid) => {
+      clearTimeout(timers.current.get(`${pid}:native`));
+      mutate(patchProcess(pid, (p) => ({ ...p, native: null })), () => call("DELETE", `${base}/processes/${pid}/native`));
+    },
+    proposeNative: async (pid, notes) => (await call<{ design: import("@/domain/native").NativeDesign }>("POST", `${base}/processes/${pid}/native/propose`, { notes })).design,
     importTelemetry: async (pid, otlp) => {
       const r = await call<WorkspaceState & { telemetry: TelemetrySummary }>("POST", `${base}/processes/${pid}/telemetry`, { otlp });
       seq.current++; setState(r); return r.telemetry;

@@ -6,6 +6,8 @@ import { ConflictError, ensureAdvisor, EXAMPLE_WORKSPACE as WS, getWorkspaceStat
 import { createProcessFromFlow, getStrategy, recordDecision, saveStrategy } from "./strategy-repo";
 import { buildUserMessage, discoverFlows, toSuggestedFlows, type DiscoveryClient, type Suggestions } from "./discovery";
 import { planSchema } from "./strategy-schema";
+import { customerService } from "@/templates";
+import { proposeNative, toNativeDesign, type Proposal } from "./native-propose";
 import { describe as d2 } from "vitest";
 
 d2("gate checks in saved plans", () => {
@@ -141,6 +143,51 @@ describe("AI-drafted as-is map", () => {
     const key = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
     const tok = process.env.ANTHROPIC_AUTH_TOKEN; delete process.env.ANTHROPIC_AUTH_TOKEN;
     await expect(draftMap("x".repeat(50), "P")).rejects.toThrow(/ANTHROPIC_API_KEY/);
+    if (key) process.env.ANTHROPIC_API_KEY = key;
+    if (tok) process.env.ANTHROPIC_AUTH_TOKEN = tok;
+  });
+});
+
+describe("AI-native proposal", () => {
+  const answer: Proposal = {
+    outcome: "Invoices are paid right, on time, without chasing.",
+    measures: [{ label: "Paid on time", target: "98%" }],
+    triggers: [{ id: "arrives", label: "Invoice arrives", next: ["Match"] }],
+    decisions: [
+      { id: "Match", question: "Does it match an order?", lane: "agent", level: 9, confidence: 30, limit: null, inputs: "Invoice, order", actsAloneWhen: "Exact match",
+        handoverTo: "clerk", guardrails: "", output: "Matched invoice", caseShare: 100, aloneAtReference: 90, minutesIfManual: 4, errorRateAtReference: 0.5, errorCost: 200, order: 0, next: ["pay", "ghost"] },
+      { id: "pay", question: "Pay", lane: "system", level: 4, confidence: 85, limit: null, inputs: "", actsAloneWhen: "", handoverTo: null, guardrails: "", output: "", caseShare: 90, aloneAtReference: 100, minutesIfManual: 1, errorRateAtReference: 0, errorCost: 0, order: 1, next: [] },
+      { id: "clerk", question: "Clerk decides", lane: "human", level: 0, confidence: 85, limit: null, inputs: "", actsAloneWhen: "", handoverTo: null, guardrails: "", output: "", caseShare: 0, aloneAtReference: 0, minutesIfManual: 6, errorRateAtReference: 0, errorCost: 0, order: 1, next: ["pay"] },
+    ],
+    removed: ["Manual matching queue"],
+  };
+  const proc = { name: "Invoice handling", unit: "invoice", steps: customerService.steps, edges: [], assumptions: customerService.defaultAssumptions };
+
+  it("cleans ids, ranges and links", () => {
+    const d = toNativeDesign(answer);
+    expect(d.decisions.map((x) => x.id)).toEqual(["match", "pay", "clerk"]);
+    expect(d.decisions[0]).toMatchObject({ level: 4, confidence: 50, handoverTo: "clerk", next: ["pay"], x: 0 });
+    expect(d.decisions[2].x).toBe(220);
+    expect(d.triggers[0]).toMatchObject({ label: "Invoice arrives", next: ["match"] });
+    expect(d.source).toBe("ai");
+    expect(d.useForValueCase).toBe(false);
+  });
+
+  it("sends the mapped process to Claude and returns the cleaned design", async () => {
+    let sent: { model: string; messages: Array<{ content: unknown }> } | undefined;
+    const fake = { beta: { messages: { parse: async (params: never) => { sent = params; return { stop_reason: "end_turn", parsed_output: answer }; } } } } as unknown as DiscoveryClient;
+    const d = await proposeNative(proc, "Focus on refunds", fake);
+    expect(d.decisions).toHaveLength(3);
+    expect(sent!.model).toBe("claude-opus-5-5");
+    expect(String(sent!.messages[0].content)).toContain("Triage");
+    expect(String(sent!.messages[0].content)).toContain("Focus on refunds");
+  });
+
+  it("needs a mapped process, and explains how to turn it on without a key", async () => {
+    await expect(proposeNative({ ...proc, steps: [] }, "")).rejects.toThrow(/Map today/);
+    const key = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+    const tok = process.env.ANTHROPIC_AUTH_TOKEN; delete process.env.ANTHROPIC_AUTH_TOKEN;
+    await expect(proposeNative(proc, "")).rejects.toThrow(/ANTHROPIC_API_KEY/);
     if (key) process.env.ANTHROPIC_API_KEY = key;
     if (tok) process.env.ANTHROPIC_AUTH_TOKEN = tok;
   });

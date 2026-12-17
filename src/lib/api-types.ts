@@ -3,6 +3,7 @@ import type { Assumptions, AutonomyLevel, Baseline, FitFactors, Gate, ProcessDes
 import type { Permission } from "@/domain/permissions";
 import type { ActualPoint } from "@/domain/actuals";
 import type { AgentRecord } from "@/domain/agents";
+import type { NativeDesign } from "@/domain/native";
 
 export interface ProcessInstance {
   /** URL slug, unique within the workspace. */
@@ -28,6 +29,8 @@ export interface ProcessInstance {
   comments: StepComment[];
   /** Registered agents (agent-lane steps not listed here use defaults). */
   agents: AgentRecord[];
+  /** AI-native redesign, built around decisions rather than today's steps; null until one is started. */
+  native: NativeDesign | null;
 }
 
 export interface StepComment {

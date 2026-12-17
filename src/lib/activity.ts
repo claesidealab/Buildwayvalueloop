@@ -20,7 +20,10 @@ export function describeActivity(action: string, s: Subject, names: { process: (
     }
     case "design.assumptions_changed":
       return `changed ${Object.entries(s.patch as Subject).map(([k, v]) => `${ASSUMPTION_LABELS[k] ?? k} to ${v}`).join(", ")} in ${proc}`;
-    case "baseline.approved": return `approved a baseline for ${proc}: ${msek(s.net)} a year`;
+    case "baseline.approved": return `approved a baseline for ${proc}: ${msek(s.net)} a year${s.basis === "ai-native" ? " (AI-native design)" : ""}`;
+    case "native.created": return `started an AI-native design for ${proc} (${s.decisions} decisions${s.source === "ai" ? ", proposed by Claude" : s.source === "template" ? ", from the template" : ""})`;
+    case "native.value_case": return s.use ? `chose the AI-native design for the value case of ${proc}` : `went back to the To-be design for the value case of ${proc}`;
+    case "native.deleted": return `discarded the AI-native design for ${proc}`;
     case "actuals.imported": return `uploaded ${s.rows} figures for ${proc} (${(s.months as string[]).join(", ")})`;
     case "actuals.cleared": return `removed ${s.rows} uploaded figures for ${proc}`;
     case "member.invited": return `invited ${s.email} as ${roleLabel(s.role as Role)}`;

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { effectiveStage, gateFromRealised, measureBasis } from "./progress";
 import { customerService } from "@/templates";
+import { customerServiceNative } from "@/templates/customer-service-native";
+import { computeNativeValue } from "./native";
+import { computeValueCase } from "./value-model";
 import { examplePlan } from "@/templates/strategy-example";
 
 describe("effectiveStage", () => {
@@ -26,6 +29,14 @@ describe("gateFromRealised", () => {
 
 describe("measureBasis", () => {
   const p = { id: "customer-service", steps: customerService.steps, design: customerService.defaultDesign, assumptions: customerService.defaultAssumptions, baseline: null };
+
+  it("plans on the AI-native design when the team chose it, until a baseline fixes the number", () => {
+    const native = { ...customerServiceNative, useForValueCase: true };
+    const vc = computeValueCase(p.steps, p.design, p.assumptions);
+    const b = measureBasis({ ...p, native }, null);
+    expect(b.net).toBeCloseTo(computeNativeValue(native, p.assumptions, vc.asIsHours).net, 6);
+    expect(measureBasis({ ...p, native: { ...native, useForValueCase: false } }, null).net).toBeCloseTo(vc.net, 6);
+  });
 
   it("spreads the value case evenly without a strategy", () => {
     const b = measureBasis(p, null);

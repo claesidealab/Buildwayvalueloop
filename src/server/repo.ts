@@ -5,7 +5,9 @@
  */
 import { and, asc, desc, eq, inArray, isNull, max, sql } from "drizzle-orm";
 import type { DB } from "./db";
-import { actuals, agents, auditLog, baselines, designSteps, designs, memberships, processEdges, processes, stepComments, steps, strategyPlans, users, workspaces } from "./db/schema";
+import { actuals, agents, auditLog, baselines, designSteps, designs, memberships, nativeDesigns, processEdges, processes, stepComments, steps, strategyPlans, users, workspaces } from "./db/schema";
+import { computeNativeValue, normaliseDesign, type NativeDesign } from "@/domain/native";
+import { customerServiceNative } from "@/templates/customer-service-native";
 import { summariseActuals, type ActualPoint } from "@/domain/actuals";
 import type { AgentRecord, AgentRisk, AgentStatus } from "@/domain/agents";
 import { effectiveStage, gateFromRealised, measureBasis } from "@/domain/progress";
@@ -129,19 +131,22 @@ export async function getWorkspaceState(db: DB, wsSlug: string): Promise<Omit<Wo
       status: a.status as AgentStatus, risk: a.risk as AgentRisk, monthlyBudget: a.monthlyBudget, priceIn: a.priceIn, priceOut: a.priceOut,
     }));
 
+    const [nativeRow] = await db.select({ data: nativeDesigns.data }).from(nativeDesigns).where(and(eq(nativeDesigns.workspaceId, ws.id), eq(nativeDesigns.processId, p.id)));
+    const native = nativeRow?.data ?? null;
+
     // Stage and light follow what has happened: steps mapped, baseline approved, actuals uploaded.
     const assumptions = draft?.assumptions ?? customerService.defaultAssumptions;
     const hasActuals = actualPoints.some((a) => a.metric === "hours_released");
     let realisedShare: number | null = null;
     if (hasActuals && stepDefs.length) {
-      const basis = measureBasis({ id: p.slug, steps: stepDefs, design, assumptions, baseline }, strategy);
+      const basis = measureBasis({ id: p.slug, steps: stepDefs, design, assumptions, baseline, native }, strategy);
       realisedShare = summariseActuals(actualPoints, basis).realisedShare;
     }
     out.push({
       id: p.slug, name: p.name, templateId: p.templateId, templateVersion: p.templateVersion, unit: p.unit,
       stage: effectiveStage(toStage(p.stage), { stepCount: stepDefs.length, hasBaseline: !!baseline, hasActuals }),
       gate: gateFromRealised(p.gate, realisedShare), note: p.note, steps: stepDefs, design,
-      assumptions, baseline, actuals: actualPoints, edges, hasDraft: !!draft, comments, agents: agentRecords,
+      assumptions, baseline, actuals: actualPoints, edges, hasDraft: !!draft, comments, agents: agentRecords, native,
     });
   }
   return { workspace: { id: ws.slug, name: ws.name, isExample: ws.isExample }, processes: out };
@@ -363,6 +368,10 @@ export async function approveBaseline(db: DB, wsSlug: string, processSlug: strin
     const design = await designLevels(tx, draft.id, stepRows);
     const defs: StepDefinition[] = stepRows.map(toStepDef);
     const value = computeValueCase(defs, design, draft.assumptions);
+    // When the team chose the AI-native design for the value case, the baseline carries its net value.
+    const [nativeRow] = await tx.select({ data: nativeDesigns.data }).from(nativeDesigns).where(eq(nativeDesigns.processId, p.id));
+    const native = nativeRow?.data.useForValueCase ? computeNativeValue(nativeRow.data, draft.assumptions, value.asIsHours) : null;
+    const basis = native ? { net: native.net, low: native.low, high: native.high, design: "ai-native" } : { net: value.net, low: value.low, high: value.high, design: "to-be" };
 
     const [{ v }] = await tx.select({ v: max(designs.version) }).from(designs).where(eq(designs.processId, p.id));
     const [approved] = await tx.insert(designs).values({
@@ -371,9 +380,9 @@ export async function approveBaseline(db: DB, wsSlug: string, processSlug: strin
     const draftSteps = await tx.select().from(designSteps).where(eq(designSteps.designId, draft.id));
     if (draftSteps.length) await tx.insert(designSteps).values(draftSteps.map((r) => ({ ...r, designId: approved.id })));
     const [baseline] = await tx.insert(baselines).values({
-      workspaceId: ws.id, processId: p.id, designId: approved.id, netValueSek: value.net, lowSek: value.low, highSek: value.high, approvedBy: actorId,
+      workspaceId: ws.id, processId: p.id, designId: approved.id, netValueSek: basis.net, lowSek: basis.low, highSek: basis.high, approvedBy: actorId,
     }).returning();
-    await audit(tx, ws.id, actorId, "baseline.approved", { process: processSlug, baselineId: baseline.id, net: value.net, designVersion: approved.version });
+    await audit(tx, ws.id, actorId, "baseline.approved", { process: processSlug, baselineId: baseline.id, net: basis.net, basis: basis.design, designVersion: approved.version });
     return baseline;
   });
 }
@@ -414,6 +423,32 @@ export async function saveAgent(db: DB, wsSlug: string, processSlug: string, ste
     await tx.insert(agents).values({ workspaceId: ws.id, processId: p.id, stepId: step.id, ...values })
       .onConflictDoUpdate({ target: agents.stepId, set: values });
     await audit(tx, ws.id, actorId, "agent.saved", { process: processSlug, step: stepKey, name: rec.name, status: rec.status });
+  });
+}
+
+/* ---------- AI-native design ---------- */
+
+/** Saves the AI-native design for a process, replacing the previous version. Links and ranges are cleaned first. */
+export async function saveNativeDesign(db: DB, wsSlug: string, processSlug: string, design: NativeDesign, actorId: string) {
+  await db.transaction(async (tx) => {
+    const ws = await workspaceBySlug(tx, wsSlug);
+    const p = await processBySlug(tx, ws.id, processSlug);
+    const data = normaliseDesign(design);
+    const [before] = await tx.select({ data: nativeDesigns.data }).from(nativeDesigns).where(eq(nativeDesigns.processId, p.id));
+    await tx.insert(nativeDesigns).values({ processId: p.id, workspaceId: ws.id, data, updatedBy: actorId })
+      .onConflictDoUpdate({ target: nativeDesigns.processId, set: { data, updatedAt: new Date(), updatedBy: actorId } });
+    // Log creation and the value-case switch; ordinary edits are too frequent to log one by one.
+    if (!before) await audit(tx, ws.id, actorId, "native.created", { process: processSlug, source: data.source, decisions: data.decisions.length });
+    else if (before.data.useForValueCase !== data.useForValueCase) await audit(tx, ws.id, actorId, "native.value_case", { process: processSlug, use: data.useForValueCase });
+  });
+}
+
+export async function deleteNativeDesign(db: DB, wsSlug: string, processSlug: string, actorId: string) {
+  await db.transaction(async (tx) => {
+    const ws = await workspaceBySlug(tx, wsSlug);
+    const p = await processBySlug(tx, ws.id, processSlug);
+    const removed = await tx.delete(nativeDesigns).where(and(eq(nativeDesigns.workspaceId, ws.id), eq(nativeDesigns.processId, p.id))).returning({ id: nativeDesigns.processId });
+    if (removed.length) await audit(tx, ws.id, actorId, "native.deleted", { process: processSlug });
   });
 }
 
@@ -503,6 +538,7 @@ export async function seedExample(db: DB): Promise<boolean> {
     await tx.insert(designSteps).values(stepRows.map((s) => ({
       designId: draft.id, stepId: s.id, autonomy: tpl.defaultDesign.levels[s.key] ?? 0, isSystem: tpl.defaultDesign.systemSteps.includes(s.key),
     })));
+    await tx.insert(nativeDesigns).values({ processId: cs.id, workspaceId: ws.id, data: structuredClone(customerServiceNative), updatedBy: advisorId });
     const ordered = [...stepRows].sort((a, b) => a.position - b.position);
     await tx.insert(processEdges).values(ordered.slice(1).map((s, i) => ({ workspaceId: ws.id, processId: cs.id, fromStepId: ordered[i].id, toStepId: s.id })));
 

@@ -101,6 +101,25 @@ export const agentSchema = z.object({
   status: z.enum(["planned", "shadow", "live", "paused"]), risk: z.enum(["minimal", "limited", "high"]),
   monthlyBudget: money, priceIn: money, priceOut: money,
 }).strict();
+const shortText = (n: number) => z.string().max(n);
+const nativeId = z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9_-]+$/, "Use letters, digits, - or _ in ids");
+export const nativeDesignSchema = z.object({
+  outcome: shortText(400),
+  measures: z.array(z.object({ label: shortText(80), target: shortText(80) }).strict()).max(8),
+  triggers: z.array(z.object({ id: nativeId, label: z.string().trim().min(1).max(80), next: z.array(nativeId).max(12) }).strict()).max(8),
+  decisions: z.array(z.object({
+    id: nativeId, question: z.string().trim().min(1).max(120), lane: z.enum(["human", "agent", "system"]),
+    level: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4)]), confidence: z.number().min(50).max(99), limit: z.number().min(0).max(1e9).nullable(),
+    inputs: shortText(400), actsAloneWhen: shortText(400), handoverTo: nativeId.nullable(), guardrails: shortText(400), output: shortText(400),
+    caseShare: z.number().min(0).max(100), aloneAtReference: z.number().min(0).max(100), minutesIfManual: z.number().min(0).max(1440),
+    errorRateAtReference: z.number().min(0).max(50), errorCost: z.number().min(0).max(1e9), x: z.number().min(0).max(100_000),
+    next: z.array(nativeId).max(12),
+  }).strict()).max(30),
+  removed: z.array(z.string().trim().min(1).max(80)).max(20),
+  source: z.enum(["ai", "manual", "template"]),
+  useForValueCase: z.boolean(),
+}).strict();
+export const nativeProposeSchema = z.object({ notes: z.string().max(20_000).default("") }).strict();
 export const telemetrySchema = z.object({ otlp: z.string().min(2).max(5_000_000, "The file is larger than 5 MB") }).strict();
 
 export const edgeSchema = z.object({ from: z.string().min(1).max(64), to: z.string().min(1).max(64) }).strict();

@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { check, uniqueIndex, boolean, doublePrecision, integer, jsonb, pgEnum, pgTable, primaryKey, smallint, text, timestamp, unique, uuid, bigserial, date } from "drizzle-orm/pg-core";
 import type { Assumptions, StepDefinition } from "@/domain/types";
 import type { StrategyPlan } from "@/domain/strategy";
+import type { NativeDesign } from "@/domain/native";
 
 export const memberRole = pgEnum("member_role", ["advisor", "customer_admin", "process_owner", "viewer"]);
 export const processStage = pgEnum("process_stage", ["not_started", "find", "build", "run"]);
@@ -223,3 +224,12 @@ export const agents = pgTable("agents", {
   check("agents_status", sql`${t.status} in ('planned', 'shadow', 'live', 'paused')`),
   check("agents_risk", sql`${t.risk} in ('minimal', 'limited', 'high')`),
 ]);
+
+/** AI-native redesign of a process: outcome, measures, triggers and decisions, one per process. */
+export const nativeDesigns = pgTable("native_designs", {
+  processId: uuid("process_id").primaryKey().references(() => processes.id, { onDelete: "cascade" }),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  data: jsonb("data").$type<NativeDesign>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+});

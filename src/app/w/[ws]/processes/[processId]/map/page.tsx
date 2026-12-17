@@ -14,6 +14,7 @@ import { ProcessCanvas } from "@/components/ProcessCanvas";
 import { StepComments } from "@/components/StepComments";
 import { MapDraft } from "@/components/MapDraft";
 import { exportBpmn, parseBpmn } from "@/domain/bpmn";
+import { NativeDesigner } from "@/components/NativeDesigner";
 
 const FIT_LABELS: Array<[keyof FitFactors, string]> = [["volume", "Volume"], ["ruleBased", "Rule-based"], ["dataReady", "Data ready"], ["errorRisk", "Error risk"]];
 const RATINGS: Rating[] = ["low", "medium", "high"];
@@ -44,9 +45,10 @@ function Field({ id, label, value, onSave, type = "text", disabled, suffix, min,
 
 export default function MapPage({ params }: { params: Promise<{ processId: string }> }) {
   const { processId } = use(params);
-  const { process, value, loading, can, path, slug, patchStep, addStep, removeStep, restoreStep, addEdge, removeEdge, addComment, resolveComment, importMap } = useProcess(processId);
-  const initial = useSearchParams().get("step");
-  const [view, setView] = useState<"as-is" | "to-be">("to-be");
+  const { process, value, loading, can, path, slug, patchStep, addStep, removeStep, restoreStep, addEdge, removeEdge, addComment, resolveComment, importMap, saveNative, deleteNative, proposeNative } = useProcess(processId);
+  const search = useSearchParams();
+  const initial = search.get("step");
+  const [view, setView] = useState<"as-is" | "to-be" | "ai-native">(search.get("view") === "ai-native" ? "ai-native" : "to-be");
   const [sel, setSel] = useState<string | null>(initial ?? "resolve");
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [bpmnMsg, setBpmnMsg] = useState<string | null>(null);
@@ -55,6 +57,23 @@ export default function MapPage({ params }: { params: Promise<{ processId: strin
   if (!process || !value) return <NotFound />;
 
   const editable = can("design.edit");
+  const tabs = (
+    <div className="seg" role="group" aria-label="Version">
+      <button aria-pressed={view === "as-is"} onClick={() => setView("as-is")}>As-is</button>
+      <button aria-pressed={view === "to-be"} onClick={() => setView("to-be")}>To-be</button>
+      <button aria-pressed={view === "ai-native"} onClick={() => setView("ai-native")}>AI-native</button>
+    </div>
+  );
+  if (view === "ai-native") {
+    return (
+      <>
+        <PageHead dot="find" eyebrow={`Find · ${process.name}`} title="Map and redesign"
+          sub="AI-native: the process rebuilt around the outcome and the decisions needed to reach it, not today's steps." />
+        <NativeDesigner process={process} value={value} editable={editable} tabs={tabs} comparePath={path(`/processes/${process.id}/compare`)}
+          onSave={(d) => saveNative(process.id, d)} onDelete={() => deleteNative(process.id)} onPropose={(notes) => proposeNative(process.id, notes)} />
+      </>
+    );
+  }
   const tobe = view === "to-be";
   const inView = (s: StepDefinition) => (tobe ? s.phase !== "as-is" : s.phase !== "to-be");
   const step = process.steps.find((s) => s.id === sel && inView(s)) ?? null;
@@ -101,10 +120,7 @@ export default function MapPage({ params }: { params: Promise<{ processId: strin
       <div className="map-grid">
         <section className="panel">
           <div className="toolbar">
-            <div className="seg" role="group" aria-label="Version">
-              <button aria-pressed={!tobe} onClick={() => setView("as-is")}>As-is</button>
-              <button aria-pressed={tobe} onClick={() => setView("to-be")}>To-be</button>
-            </div>
+            {tabs}
             {editable && <button className="btn btn-sm" onClick={onAdd} title={step ? `Adds a step after ${step.name}` : undefined}>+ Add step</button>}
             <button className="btn btn-sm" onClick={downloadBpmn} title="BPMN 2.0, opens in Signavio, Camunda, Bizagi and others">Export BPMN</button>
             {editable && !tobe && (

@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "./db";
 import { createTestDb } from "./test-db";
 import { auditLog, designSteps, workspaces } from "./db/schema";
-import { saveAgent, addComment, importMap, resolveComment, addEdge, addStep, removeEdge, removeStep, restoreStep, approveBaseline, clearActuals, importActuals, listActivity, listBaselines, ConflictError, ensureAdvisor, EXAMPLE_WORKSPACE as WS, getWorkspaceState, NotFoundError, resetExample, seedExample, updateAssumptions, updateStep } from "./repo";
+import { deleteNativeDesign, saveNativeDesign, saveAgent, addComment, importMap, resolveComment, addEdge, addStep, removeEdge, removeStep, restoreStep, approveBaseline, clearActuals, importActuals, listActivity, listBaselines, ConflictError, ensureAdvisor, EXAMPLE_WORKSPACE as WS, getWorkspaceState, NotFoundError, resetExample, seedExample, updateAssumptions, updateStep } from "./repo";
 import { computeValueCase } from "@/domain/value-model";
 import { customerService } from "@/templates";
+import { customerServiceNative } from "@/templates/customer-service-native";
+import { computeNativeValue } from "@/domain/native";
 
 let db: DB;
 let advisor: string;
@@ -300,5 +302,37 @@ describe("agent registry and telemetry", () => {
     expect(pts).toEqual([{ period: "2027-01-01", metric: "success_rate", step: "triage", value: 95 }]);
     await clearActuals(db, WS, "customer-service", advisor);
     expect((await cs()).actuals).toEqual([]);
+  });
+});
+
+describe("AI-native design", () => {
+  it("seeds the template's example for the example workspace", async () => {
+    const p = await cs();
+    expect(p.native?.decisions.map((d) => d.id)).toEqual(customerServiceNative.decisions.map((d) => d.id));
+    expect(p.native?.useForValueCase).toBe(false);
+  });
+
+  it("saves a cleaned design, logs creation and the value-case switch, and deletes it", async () => {
+    await deleteNativeDesign(db, WS, "customer-service", advisor);
+    expect((await cs()).native).toBeNull();
+    const broken = { ...customerServiceNative, decisions: customerServiceNative.decisions.map((d) => (d.id === "fix" ? { ...d, confidence: 120, next: ["nowhere", "tell"] } : d)) };
+    await saveNativeDesign(db, WS, "customer-service", broken, advisor);
+    const fix = (await cs()).native!.decisions.find((d) => d.id === "fix")!;
+    expect(fix.confidence).toBe(99);
+    expect(fix.next).toEqual(["tell"]);
+    await saveNativeDesign(db, WS, "customer-service", { ...broken, outcome: "Changed" }, advisor);
+    await saveNativeDesign(db, WS, "customer-service", { ...broken, useForValueCase: true }, advisor);
+    const log = (await listActivity(db, WS)).map((a) => a.action);
+    expect(log.filter((a) => a.startsWith("native."))).toEqual(["native.value_case", "native.created", "native.deleted"]);
+  });
+
+  it("approves the baseline on the AI-native net value when the team chose it", async () => {
+    await saveNativeDesign(db, WS, "customer-service", { ...customerServiceNative, useForValueCase: true }, advisor);
+    const p = await cs();
+    const toBe = computeValueCase(p.steps, p.design, p.assumptions);
+    const expected = computeNativeValue(p.native!, p.assumptions, toBe.asIsHours).net;
+    const b = await approveBaseline(db, WS, "customer-service", advisor);
+    expect(b.netValueSek).toBeCloseTo(expected, 6);
+    expect(b.netValueSek).not.toBeCloseTo(toBe.net, 0);
   });
 });

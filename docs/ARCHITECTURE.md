@@ -129,6 +129,27 @@ value range                = P10 / P50 / P90 of 1,000 seeded runs: agent quality
                              hand-backs ±50%; each run = value case net − hand-back hours × cost per hour
 ```
 
+AI-native design (`src/domain/native.ts`, covered by `native.test.ts`). The process rebuilt around an outcome and decisions, compared like for like with today's steps (same volume, cost per hour, oversight share, AI cost per step and fixed cost). Figures per decision are entered at the reference confidence c₀ = 85%:
+
+```
+volume_d        = cases/yr × case share_d; for a decision others hand over to: Σ volume_s × (1 − alone_s)
+alone_d         = agent: clamp(alone@85 × (1 − 0.02 × (c − 85)), 0, 0.98) · system 1 · person 0
+error_d         = agent: clamp(err@85 × (1 + 0.08 × (85 − c)), 0, 0.5) · system err@85 · person 0
+people hours    = Σ volume_d × (1 − alone_d) × minutes_d ÷ 60, except the share an agent hands over
+                  (counted at the decision that takes it)
+hours released  = today's hours − people hours
+labour benefit  = hours released × cost per hour; oversight = max(0, labour × oversight share)
+AI cost         = Σ agent decisions volume_d × AI cost per step and case
+error cost      = Σ volume_d × alone_d × error_d × cost of a wrong decision
+net             = labour − oversight − AI − errors − fixed cost; range −25% / +15% of labour
+no person       = Π agents (1 − share_d × (1 − alone_d)) × Π people not fed by hand-overs (1 − share_d)
+cost per case   = (people hours × cost per hour + oversight + AI + errors + fixed) ÷ cases/yr
+decision value  = (hours a person would spend − hours left) × cost per hour × (1 − oversight share) − AI − errors
+To-be no person = Π kept and added steps (1 − share × (1 − automated)), people steps automated = 0
+```
+
+When the team chooses the AI-native design for the value case (`useForValueCase`), the plan before a baseline and the next baseline use its net value; the To-be stays on screen for reference. The scenario run-rate sent from Compare designs is labour − oversight − errors (AI and licences are scenario cost lines, as for the To-be).
+
 BPMN (`src/domain/bpmn.ts`, covered by `bpmn.test.ts`): export writes one process with a lane per actor, a userTask (people) or serviceTask (agents, systems) per step with minutes, case share and autonomy as `vl:` attributes and documentation, the map's arrows as sequence flows, and diagram positions. Import reads every task-like element as a step (ordered by diagram x), and joins steps through gateways and events.
 
 Agent fit (`src/domain/fit.ts`) scores 0–100 from four ratings (volume, rule-based, data ready, error risk) and suggests a level. High error risk caps the suggestion at L2.
@@ -168,6 +189,7 @@ Permissions live in `src/domain/permissions.ts`. Every API route calls `guard(wo
 - Canvas: `src/components/ProcessCanvas.tsx` (React Flow). Lanes are bands of autonomy: dropping a step in the Human lane caps it at L2, the AI agent lane makes it at least L3, the System lane makes it an L4 rule-based system (`levelForLane` in `src/domain/autonomy.ts`).
 - Comments: `step_comments` holds discussion per step (author name kept if the user is removed), resolved or open. They come with the process in the workspace state and show on the canvas as a count of open comments.
 - Agent registry: `agents` has one row per agent-carried step (name as in telemetry, platform, owner, model, status planned/shadow/live/paused, EU AI Act risk class, monthly budget, token prices). Telemetry is stored as actuals with source `telemetry`; when CSV and telemetry give the same month, metric and step, the latest import wins.
+- AI-native design: `native_designs` holds one JSON design per process (outcome, measures, triggers, decisions, what's gone, source, whether the value case uses it). Saves are cleaned with `normaliseDesign`; creation, the value-case switch and discarding are logged. Claude's first proposal comes from `src/server/native-propose.ts` (structured output from the mapped steps and optional notes) and is shown for review; nothing is saved until it's accepted. Without a key, the template's example design is offered instead. Decisions have no comment threads yet (comments are per step).
 - Map import: `importMap` adds several steps and arrows in one transaction, after the steps already on the map. Used for the AI-drafted as-is map (`src/server/process-draft.ts`, Claude with structured output, reviewed before adding) and BPMN files.
 - Every change writes an `audit_log` row: design edits, assumptions, baselines, uploads, and member and workspace changes. The History page shows them in plain language.
 - The example workspace (`acme-support`) is seeded on first request and can be reset; real workspaces cannot.
@@ -196,6 +218,8 @@ Workspace calls return the full workspace state (`WorkspaceState` in `src/lib/ap
 | POST | `/api/workspaces/:ws/processes/:process/draft` | `{ text }`: Claude drafts today's steps; nothing is saved (503 without `ANTHROPIC_API_KEY`) | design.edit |
 | PUT | `/api/workspaces/:ws/processes/:process/agents/:step` | `{ name, platform, owner, model, status, risk, monthlyBudget, priceIn, priceOut }` | design.edit |
 | POST | `/api/workspaces/:ws/processes/:process/telemetry` | `{ otlp }`: OTLP/JSON traces (max 5 MB) | actuals.import |
+| PUT, DELETE | `/api/workspaces/:ws/processes/:process/native` | PUT: the whole AI-native design | design.edit |
+| POST | `/api/workspaces/:ws/processes/:process/native/propose` | `{ notes? }`: Claude proposes an AI-native design; nothing is saved (503 without `ANTHROPIC_API_KEY`) | design.edit |
 | POST | `/api/workspaces/:ws/processes/:process/import` | `{ steps, edges }`: add reviewed steps and arrows at once | design.edit |
 | POST | `/api/workspaces/:ws/processes/:process/baselines` | – | baseline.approve |
 | POST | `/api/workspaces/:ws/reset` | – (example workspaces only) | workspace.reset |

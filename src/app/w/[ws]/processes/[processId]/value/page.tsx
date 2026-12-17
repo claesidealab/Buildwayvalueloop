@@ -8,6 +8,7 @@ import type { Assumptions } from "@/domain/types";
 import { PageHead } from "@/components/ui";
 import { NotFound } from "@/components/NotFound";
 import { Simulation } from "@/components/Simulation";
+import { computeNativeValue } from "@/domain/native";
 
 const plural = (u: string) => (u.endsWith("s") ? u : `${u}s`);
 const SLIDERS = (unit: string): Array<{ key: keyof Assumptions; label: string; min: number; max: number; step: number; unit?: string; scale?: number }> => [
@@ -41,6 +42,12 @@ export default function ValuePage({ params }: { params: Promise<{ processId: str
             {can("baseline.approve") && <button className="btn btn-pri" onClick={() => approveBaseline(process.id)}>{b ? "Re-approve baseline" : "Approve as baseline"}</button>}
           </div>
         } />
+      {process.native?.useForValueCase && (
+        <div className="gap" style={{ marginBottom: 20 }}>
+          <p><b>This process is planned on its AI-native design: {formatMSEK(computeNativeValue(process.native, process.assumptions, value.asIsHours).net)} MSEK a year.</b> The next baseline and the monitor use that figure. The breakdown below is the To-be, for reference; the assumptions apply to both.</p>
+          <Link className="btn" href={path(`/processes/${process.id}/compare`)}>Compare designs</Link>
+        </div>
+      )}
       <div className="vgrid">
         <section className="panel">
           <div className="panel-h"><h2>Assumptions</h2><span className="example">Template defaults</span></div>

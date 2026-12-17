@@ -16,3 +16,11 @@ export function getTemplate(id: string): ProcessTemplate | undefined {
 }
 
 export { customerService };
+
+import { customerServiceNative } from "./customer-service-native";
+import type { NativeDesign } from "@/domain/native";
+
+/** Example AI-native design for a template, used as a starting point when Claude isn't set up. */
+export function nativeExampleFor(templateId: string | null): NativeDesign | undefined {
+  return templateId === customerService.id ? structuredClone(customerServiceNative) : undefined;
+}

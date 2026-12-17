@@ -103,6 +103,13 @@ Land with advisory, expand with licences, retain with managed services.
 - [x] BPMN 2.0 export and import (Signavio, Camunda, Bizagi, ARIS)
 - [x] Light simulation: people's queue (Erlang C) before and after, and a Monte Carlo value range
 
+### AI-native redesign
+- [x] Third view on the map: the process rebuilt around an outcome, measures, triggers and decisions (person, AI agent, system)
+- [x] Per decision: confidence threshold, limit, hand-over, guardrails, inputs and output, with a value model and error cost
+- [x] First proposal by Claude from the mapped process, reviewed before saving; template example without a key
+- [x] Compare designs: today, To-be and AI-native on the same assumptions; use AI-native in the value case; send to a strategy scenario
+- [ ] Comments on decisions; BPMN export of the AI-native design; measuring decisions from telemetry
+
 ### Phase 2: close the loop (3–6 months after MVP)
 - Fuller simulation of the to-be (confidence thresholds per agent, step-level queues)
 - Connectors to agent platforms for agent telemetry (OpenTelemetry GenAI conventions)

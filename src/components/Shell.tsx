@@ -10,6 +10,7 @@ import { Logo } from "./Logo";
 
 const STAGES: Array<{ seg: string; label: string; dot: "find" | "build" | "run" }> = [
   { seg: "map", label: "Find · Map & redesign", dot: "find" },
+  { seg: "compare", label: "Find · Compare designs", dot: "find" },
   { seg: "fit", label: "Build · Agent fit", dot: "build" },
   { seg: "value", label: "Build · Value case", dot: "build" },
   { seg: "monitor", label: "Run · Monitor", dot: "run" },
