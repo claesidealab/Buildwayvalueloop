@@ -80,6 +80,13 @@ export function buildUserMessage(text: string, existingNames: string[]): string 
 }
 
 /** Minimal client surface, so tests can pass a fake. */
+/** Throws the readable "not set up" error before a job is started, so the page can say so at once. */
+export function assertAiConfigured(feature: string): void {
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
+    throw new DiscoveryUnavailableError(`${feature} isn't set up. Add an ANTHROPIC_API_KEY to the site's environment variables.`);
+  }
+}
+
 export interface DiscoveryClient {
   beta: { messages: { parse: Anthropic["beta"]["messages"]["parse"] } };
 }

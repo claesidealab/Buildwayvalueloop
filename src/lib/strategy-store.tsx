@@ -7,7 +7,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { StrategyDecision, StrategyPlan } from "@/domain/strategy";
-import { call, useWorkspace } from "./store";
+import { call, runAiJob, useWorkspace } from "./store";
 
 interface Stored { plan: StrategyPlan; version: number; updatedAt: string }
 
@@ -87,7 +87,7 @@ export function StrategyProvider({ children }: { children: ReactNode }) {
         apply(r.stored); await refresh(); return r.processId;
       } catch (e) { setError(`Could not create the process: ${(e as Error).message}`); return null; }
     },
-    discover: async (text) => (await call<{ flows: SuggestedFlow[] }>("POST", `${base}/discover`, { text })).flows,
+    discover: async (text) => (await runAiJob<{ flows: SuggestedFlow[] }>(slug, `${base}/discover`, { text })).flows,
   }), [plan, error, saving, can, flush, apply, base, refresh]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;

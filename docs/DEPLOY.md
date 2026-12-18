@@ -32,7 +32,7 @@ Supabase is plain Postgres and works the same way:
    | `AUTH_DEV_LOGIN` | `true` for review only (see below) |
    | `AUTH_DEV_PASSWORD` | a password of your choice; required with `AUTH_DEV_LOGIN` on a hosted site |
    | `BUILDWAY_EMAIL_DOMAINS` | `buildway.se` |
-   | `ANTHROPIC_API_KEY` | optional: turns on AI-assisted flow discovery |
+   | `ANTHROPIC_API_KEY` | optional: turns on Claude (flow discovery, drafting the as-is map, AI-native proposals). Mark it as secret. Claude's work runs in the background function `ai-job-background`, which Netlify deploys from `netlify/functions` automatically |
 
 5. Deploy. Every push to the repository then updates the site automatically.
 

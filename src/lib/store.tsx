@@ -77,6 +77,22 @@ export async function call<T = WorkspaceState>(method: string, url: string, body
   return res.json();
 }
 
+/**
+ * Starts a Claude job (POST answers { job }) and polls the workspace's job endpoint until it is
+ * done. Resolves with the job's result; throws with Claude's or the server's message.
+ */
+export async function runAiJob<T>(slug: string, url: string, body: unknown, opts: { intervalMs?: number; timeoutMs?: number } = {}): Promise<T> {
+  const { job } = await call<{ job: string }>("POST", url, body);
+  const until = Date.now() + (opts.timeoutMs ?? 6 * 60_000);
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, opts.intervalMs ?? 2500));
+    const j = await call<{ status: string; result: T; error: string | null }>("GET", `/api/workspaces/${slug}/ai-jobs/${job}`);
+    if (j.status === "done") return j.result;
+    if (j.status === "failed") throw new Error(j.error ?? "Claude couldn't finish. Please try again.");
+  }
+  throw new Error("Claude is taking unusually long. Please try again in a minute.");
+}
+
 export function WorkspaceProvider({ slug, children }: { slug: string; children: ReactNode }) {
   const base = `/api/workspaces/${slug}`;
   const [state, setState] = useState<WorkspaceState | null>(null);
@@ -201,7 +217,7 @@ export function WorkspaceProvider({ slug, children }: { slug: string; children: 
       clearTimeout(timers.current.get(`${pid}:native`));
       mutate(patchProcess(pid, (p) => ({ ...p, native: null })), () => call("DELETE", `${base}/processes/${pid}/native`));
     },
-    proposeNative: async (pid, notes) => (await call<{ design: import("@/domain/native").NativeDesign }>("POST", `${base}/processes/${pid}/native/propose`, { notes })).design,
+    proposeNative: async (pid, notes) => (await runAiJob<{ design: import("@/domain/native").NativeDesign }>(slug, `${base}/processes/${pid}/native/propose`, { notes })).design,
     importTelemetry: async (pid, otlp) => {
       const r = await call<WorkspaceState & { telemetry: TelemetrySummary }>("POST", `${base}/processes/${pid}/telemetry`, { otlp });
       seq.current++; setState(r); return r.telemetry;

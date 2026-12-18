@@ -1,0 +1,107 @@
+/**
+ * Claude jobs that outlast a web request.
+ *
+ * A proposal, draft or discovery can take a minute or more, longer than hosts let a web
+ * request run (Netlify stops ordinary functions after a few seconds). So the request saves a
+ * job and starts it, and the page polls GET /api/workspaces/:ws/ai-jobs/:id until it's done.
+ *
+ * Starting: the job is handed to the background function `netlify/functions/ai-job-background.mts`,
+ * which Netlify answers with 202 at once and runs for up to 15 minutes. Where there is no
+ * background function (local development answers 404), the job runs before the request
+ * returns, which is fine without a host time limit. AI_JOBS_BACKGROUND=false skips the attempt.
+ *
+ * Only the person who started a job can read it, and only within its workspace.
+ */
+import { and, eq, lt } from "drizzle-orm";
+import type { DB } from "./db";
+import { aiJobs } from "./db/schema";
+import { DiscoveryDeclinedError, DiscoveryUnavailableError, discoverFlows } from "./discovery";
+import { draftMap } from "./process-draft";
+import { proposeNative, type ProcessForProposal } from "./native-propose";
+import { NotFoundError } from "./repo";
+
+export type AiJobInput =
+  | { kind: "native"; process: ProcessForProposal; notes: string }
+  | { kind: "draft"; text: string; processName: string }
+  | { kind: "discover"; text: string; existingNames: string[] };
+
+export type AiJobStatus = "pending" | "running" | "done" | "failed";
+
+export interface AiJobView { id: string; kind: AiJobInput["kind"]; status: AiJobStatus; result: unknown; error: string | null }
+
+/** Jobs still running after this long are reported as failed (the function was stopped). */
+const STALE_MINUTES = 16;
+
+export type Runner = (input: AiJobInput) => Promise<unknown>;
+
+export const runInput: Runner = async (input) => {
+  switch (input.kind) {
+    case "native": return { design: await proposeNative(input.process, input.notes) };
+    case "draft": return { draft: await draftMap(input.text, input.processName) };
+    case "discover": return { flows: await discoverFlows(input.text, input.existingNames) };
+  }
+};
+
+export async function createJob(db: DB, workspaceId: string, userId: string, input: AiJobInput): Promise<string> {
+  const [row] = await db.insert(aiJobs).values({ workspaceId, kind: input.kind, input, createdBy: userId }).returning({ id: aiJobs.id });
+  return row.id;
+}
+
+/** Runs a pending job once: claims it, runs Claude, stores the result or a readable error. */
+export async function runJob(db: DB, id: string, run: Runner = runInput): Promise<void> {
+  const [job] = await db.update(aiJobs).set({ status: "running" }).where(and(eq(aiJobs.id, id), eq(aiJobs.status, "pending"))).returning();
+  if (!job) return; // already claimed, finished or unknown
+  try {
+    const result = await run(job.input as AiJobInput);
+    await db.update(aiJobs).set({ status: "done", result, finishedAt: new Date() }).where(eq(aiJobs.id, id));
+  } catch (e) {
+    const readable = e instanceof DiscoveryUnavailableError || e instanceof DiscoveryDeclinedError;
+    if (!readable) console.error("AI job failed", id, e);
+    await db.update(aiJobs).set({ status: "failed", error: readable ? (e as Error).message : "Something went wrong while Claude was working. Please try again.", finishedAt: new Date() })
+      .where(eq(aiJobs.id, id));
+  }
+}
+
+/**
+ * Starts a job: hands it to the background function when the site has one, otherwise runs it
+ * now. `origin` is the site's own address, e.g. https://example.netlify.app.
+ */
+export async function startJob(db: DB, id: string, origin: string, fetcher: typeof fetch = fetch): Promise<void> {
+  if (process.env.AI_JOBS_BACKGROUND !== "false") {
+    try {
+      const res = await fetcher(`${origin}/.netlify/functions/ai-job-background`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }), signal: AbortSignal.timeout(8000),
+      });
+      if (res.status === 202) return;
+      // 404 or 405 where there is no background function (local development): run it here.
+      if (res.status !== 404 && res.status !== 405) console.error("Background function answered", res.status, "- running the job in this request instead");
+    } catch (e) {
+      console.error("Couldn't reach the background function - running the job in this request instead", e);
+    }
+  }
+  await runJob(db, id);
+}
+
+export async function getJob(db: DB, workspaceId: string, userId: string, id: string): Promise<AiJobView> {
+  const [job] = await db.select().from(aiJobs).where(and(eq(aiJobs.id, id), eq(aiJobs.workspaceId, workspaceId), eq(aiJobs.createdBy, userId)));
+  if (!job) throw new NotFoundError("Job not found");
+  const stale = (job.status === "running" || job.status === "pending") && job.createdAt.getTime() < Date.now() - STALE_MINUTES * 60_000;
+  if (stale) {
+    await db.update(aiJobs).set({ status: "failed", error: "Claude took too long. Please try again.", finishedAt: new Date() }).where(eq(aiJobs.id, id));
+    return { id, kind: job.kind as AiJobView["kind"], status: "failed", result: null, error: "Claude took too long. Please try again." };
+  }
+  return { id, kind: job.kind as AiJobView["kind"], status: job.status as AiJobStatus, result: job.status === "done" ? job.result : null, error: job.error };
+}
+
+/** Removes finished jobs older than a day; called now and then when a job is created. */
+export async function pruneJobs(db: DB): Promise<void> {
+  await db.delete(aiJobs).where(lt(aiJobs.createdAt, new Date(Date.now() - 24 * 3600_000)));
+}
+
+/** The site's own address as the caller reached it (behind Netlify's proxy too). */
+export function originOf(req: Request): string {
+  const url = new URL(req.url);
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host;
+  const proto = req.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
+  return `${proto}://${host}`;
+}

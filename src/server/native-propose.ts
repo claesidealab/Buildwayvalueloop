@@ -10,7 +10,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { DiscoveryDeclinedError, DiscoveryUnavailableError, MODEL, type DiscoveryClient } from "./discovery";
+import { assertAiConfigured, DiscoveryDeclinedError, DiscoveryUnavailableError, MODEL, type DiscoveryClient } from "./discovery";
 import { normaliseDesign, REFERENCE_CONFIDENCE, type NativeDecision, type NativeDesign } from "@/domain/native";
 import type { Assumptions, ProcessEdge, StepDefinition } from "@/domain/types";
 
@@ -98,6 +98,12 @@ export function describeProcess(p: ProcessForProposal): string {
   const lines = today.map((s) => `- ${s.id}: ${s.name}. ${s.description} ${s.minutesPerCase} min per ${p.unit}, ${s.caseShare ?? 100}% of cases. Fit: volume ${s.fit.volume}, rule-based ${s.fit.ruleBased}, data ready ${s.fit.dataReady}, error risk ${s.fit.errorRisk}.`);
   const arrows = p.edges.map((e) => `${e.from} → ${e.to}`).join(", ");
   return `Process: ${p.name}\nOne case is a ${p.unit}. ${p.assumptions.casesPerMonth} cases per month, ${p.assumptions.costPerHour} per staff hour.\nSteps today:\n${lines.join("\n")}\nArrows: ${arrows || "in order"}`;
+}
+
+/** Checks before a job starts: there is a map to compare with, and Claude is set up. */
+export function assertProposable(p: ProcessForProposal): void {
+  if (!p.steps.some((s) => s.phase !== "to-be")) throw new DiscoveryDeclinedError("Map today's process first, so the proposal can be compared with it.");
+  assertAiConfigured("Proposing with Claude");
 }
 
 export async function proposeNative(p: ProcessForProposal, notes: string, client?: DiscoveryClient): Promise<NativeDesign> {

@@ -6,3 +6,10 @@
 [build.environment]
   NODE_VERSION = "22"
   NEXT_TELEMETRY_DISABLED = "1"
+
+# Background function for Claude jobs (netlify/functions/ai-job-background.mts).
+# pg and PGlite are kept as normal modules rather than bundled; migrations ship with it.
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["pg", "@electric-sql/pglite"]
+  included_files = ["drizzle/**"]

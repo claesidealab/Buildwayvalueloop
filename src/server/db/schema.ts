@@ -233,3 +233,23 @@ export const nativeDesigns = pgTable("native_designs", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
 });
+
+/**
+ * Claude work that takes longer than a web request may run (proposals, drafts, discovery).
+ * The request saves a job; a background function runs it; the page polls until it's done.
+ */
+export const aiJobs = pgTable("ai_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  input: jsonb("input").$type<unknown>().notNull(),
+  status: text("status").notNull().default("pending"),
+  result: jsonb("result").$type<unknown>(),
+  error: text("error"),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+}, (t) => [
+  check("ai_jobs_status", sql`${t.status} in ('pending', 'running', 'done', 'failed')`),
+  check("ai_jobs_kind", sql`${t.kind} in ('native', 'draft', 'discover')`),
+]);

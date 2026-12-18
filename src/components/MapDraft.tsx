@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { call, type MapImport } from "@/lib/store";
+import { runAiJob, useWorkspace, type MapImport } from "@/lib/store";
 import type { FitFactors } from "@/domain/types";
 
 interface DraftStep { name: string; description: string; minutesPerCase: number; caseShare: number; fit: FitFactors; note: string }
@@ -20,11 +20,12 @@ export function MapDraft({ apiBase, processName, hasSteps, onImport }: {
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<MapDraftResult | null>(null);
   const [keep, setKeep] = useState<boolean[]>([]);
+  const { slug } = useWorkspace();
 
   const run = async () => {
     setBusy(true); setError(null); setDraft(null);
     try {
-      const r = await call<{ draft: MapDraftResult }>("POST", `${apiBase}/draft`, { text });
+      const r = await runAiJob<{ draft: MapDraftResult }>(slug, `${apiBase}/draft`, { text });
       setDraft(r.draft); setKeep(r.draft.steps.map(() => true));
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }

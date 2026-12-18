@@ -190,6 +190,7 @@ Permissions live in `src/domain/permissions.ts`. Every API route calls `guard(wo
 - Comments: `step_comments` holds discussion per step (author name kept if the user is removed), resolved or open. They come with the process in the workspace state and show on the canvas as a count of open comments.
 - Agent registry: `agents` has one row per agent-carried step (name as in telemetry, platform, owner, model, status planned/shadow/live/paused, EU AI Act risk class, monthly budget, token prices). Telemetry is stored as actuals with source `telemetry`; when CSV and telemetry give the same month, metric and step, the latest import wins.
 - AI-native design: `native_designs` holds one JSON design per process (outcome, measures, triggers, decisions, what's gone, source, whether the value case uses it). Saves are cleaned with `normaliseDesign`; creation, the value-case switch and discarding are logged. Claude's first proposal comes from `src/server/native-propose.ts` (structured output from the mapped steps and optional notes) and is shown for review; nothing is saved until it's accepted. Without a key, the template's example design is offered instead. Decisions have no comment threads yet (comments are per step).
+- Claude jobs: proposals, as-is drafts and flow discovery can take a minute or more, longer than Netlify lets an ordinary function run (it ignores `maxDuration`). So the route checks access and input, saves a row in `ai_jobs` and starts it; the page polls `GET /api/workspaces/:ws/ai-jobs/:id` (`runAiJob` in `src/lib/store.tsx`). On Netlify the job runs in the background function `netlify/functions/ai-job-background.mts` (answered 202 at once, up to 15 minutes; `pg` and PGlite stay unbundled and the migrations ship with it, see `netlify.toml`). Without a background function (local development answers 404/405) the job runs inside the request. A job runs once, only its creator can read it, jobs stuck for 16 minutes are reported as failed, and jobs older than a day are removed.
 - Map import: `importMap` adds several steps and arrows in one transaction, after the steps already on the map. Used for the AI-drafted as-is map (`src/server/process-draft.ts`, Claude with structured output, reviewed before adding) and BPMN files.
 - Every change writes an `audit_log` row: design edits, assumptions, baselines, uploads, and member and workspace changes. The History page shows them in plain language.
 - The example workspace (`acme-support`) is seeded on first request and can be reset; real workspaces cannot.
@@ -215,11 +216,12 @@ Workspace calls return the full workspace state (`WorkspaceState` in `src/lib/ap
 | PATCH | `/api/workspaces/:ws/processes/:process/assumptions` | any subset of `Assumptions` | design.edit |
 | POST | `/api/workspaces/:ws/processes/:process/comments` | `{ step, body }` | design.comment |
 | PATCH | `/api/workspaces/:ws/processes/:process/comments/:id` | `{ resolved }` | design.comment |
-| POST | `/api/workspaces/:ws/processes/:process/draft` | `{ text }`: Claude drafts today's steps; nothing is saved (503 without `ANTHROPIC_API_KEY`) | design.edit |
+| POST | `/api/workspaces/:ws/processes/:process/draft` | `{ text }`: starts a Claude job that drafts today's steps; answers `{ job }`, nothing is saved (503 without `ANTHROPIC_API_KEY`) | design.edit |
 | PUT | `/api/workspaces/:ws/processes/:process/agents/:step` | `{ name, platform, owner, model, status, risk, monthlyBudget, priceIn, priceOut }` | design.edit |
 | POST | `/api/workspaces/:ws/processes/:process/telemetry` | `{ otlp }`: OTLP/JSON traces (max 5 MB) | actuals.import |
 | PUT, DELETE | `/api/workspaces/:ws/processes/:process/native` | PUT: the whole AI-native design | design.edit |
-| POST | `/api/workspaces/:ws/processes/:process/native/propose` | `{ notes? }`: Claude proposes an AI-native design; nothing is saved (503 without `ANTHROPIC_API_KEY`) | design.edit |
+| POST | `/api/workspaces/:ws/processes/:process/native/propose` | `{ notes? }`: starts a Claude job that proposes an AI-native design; answers `{ job }`, nothing is saved (503 without `ANTHROPIC_API_KEY`) | design.edit |
+| GET | `/api/workspaces/:ws/ai-jobs/:id` | – : `{ status: pending\|running\|done\|failed, result, error }` of a Claude job the caller started | workspace.read |
 | POST | `/api/workspaces/:ws/processes/:process/import` | `{ steps, edges }`: add reviewed steps and arrows at once | design.edit |
 | POST | `/api/workspaces/:ws/processes/:process/baselines` | – | baseline.approve |
 | POST | `/api/workspaces/:ws/reset` | – (example workspaces only) | workspace.reset |
@@ -232,7 +234,7 @@ Workspace calls return the full workspace state (`WorkspaceState` in `src/lib/ap
 | GET, PUT | `/api/workspaces/:ws/strategy` | PUT `{ plan, version }` (409 if someone saved since) | read / strategy.edit |
 | POST | `/api/workspaces/:ws/strategy/decisions` | `{ kind, attendees, text }` | strategy.edit |
 | POST | `/api/workspaces/:ws/strategy/flows/:flowId/process` | – (creates an empty process and links it) | strategy.edit + design.edit |
-| POST | `/api/workspaces/:ws/strategy/discover` | `{ text }` (Claude suggests flows; nothing saved) | strategy.edit |
+| POST | `/api/workspaces/:ws/strategy/discover` | `{ text }`: starts a Claude job that suggests flows; answers `{ job }`, nothing saved | strategy.edit |
 
 Errors: 400 invalid input, 401 not signed in, 403 role doesn't allow it, 404 not found or not a member, 409 conflict, 422 CSV with problems.
 
