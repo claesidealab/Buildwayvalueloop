@@ -8,6 +8,7 @@ const SESSION_COOKIE = "bw_session";
  */
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  if (pathname.startsWith("/.netlify/")) return NextResponse.next();
 
   if (pathname.startsWith("/api/")) {
     if (req.method !== "GET" && req.method !== "HEAD") {
@@ -31,5 +32,8 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!login|_next/|favicon\\.ico).*)"],
+  // Netlify's own paths (/.netlify/functions/...) are not app pages: the Claude background
+  // function must be reachable without a sign-in cookie. It only runs jobs a signed-in,
+  // permitted request already created.
+  matcher: ["/((?!login|_next/|\\.netlify/|favicon\\.ico).*)"],
 };
