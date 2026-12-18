@@ -61,18 +61,29 @@ describe("AI jobs", () => {
   it("hands the job to the background function, or runs it here when there is none", async () => {
     const sent: string[] = [];
     const a = await createJob(db, wsId, user, input);
-    await startJob(db, a, "https://site.example", (async (url: string) => { sent.push(url); return new Response(null, { status: 202 }); }) as typeof fetch);
+    await startJob(db, a, "https://site.example", (async (url: string) => { sent.push(url); return new Response(null, { status: 202 }); }) as typeof fetch, true);
     expect(sent).toEqual(["https://site.example/.netlify/functions/ai-job-background"]);
     expect((await getJob(db, wsId, user, a)).status).toBe("pending");
 
     const b = await createJob(db, wsId, user, input);
     const key = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
     const tok = process.env.ANTHROPIC_AUTH_TOKEN; delete process.env.ANTHROPIC_AUTH_TOKEN;
-    await startJob(db, b, "http://localhost:3000", (async () => new Response("not found", { status: 404 })) as typeof fetch);
+    await startJob(db, b, "http://localhost:3000", (async () => new Response("not found", { status: 404 })) as typeof fetch, false);
     if (key) process.env.ANTHROPIC_API_KEY = key;
     if (tok) process.env.ANTHROPIC_AUTH_TOKEN = tok;
     // Ran here: without a key the draft fails with the readable message.
     expect(await getJob(db, wsId, user, b)).toMatchObject({ status: "failed", error: expect.stringMatching(/ANTHROPIC_API_KEY/) });
+  });
+
+  it("never runs a job inside the request when hosted, and says what the background function answered", async () => {
+    const log = console.error; console.error = () => {};
+    const a = await createJob(db, wsId, user, input);
+    await startJob(db, a, "https://site.example", (async () => new Response("not found", { status: 404 })) as typeof fetch, true);
+    expect(await getJob(db, wsId, user, a)).toMatchObject({ status: "failed", error: expect.stringMatching(/answered 404: not deployed/) });
+    const b = await createJob(db, wsId, user, input);
+    await startJob(db, b, "https://site.example", (async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); }) as typeof fetch, true);
+    console.error = log;
+    expect(await getJob(db, wsId, user, b)).toMatchObject({ status: "failed", error: expect.stringMatching(/plan/) });
   });
 
   it("uses the address the caller reached, behind a proxy too", () => {

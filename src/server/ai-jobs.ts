@@ -62,21 +62,34 @@ export async function runJob(db: DB, id: string, run: Runner = runInput): Promis
   }
 }
 
+/** True on a hosted serverless platform (Netlify runs functions on AWS Lambda), where a request can't run long. */
+export const isHosted = () => !!(process.env.NETLIFY || process.env.SITE_ID || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
 /**
- * Starts a job: hands it to the background function when the site has one, otherwise runs it
- * now. `origin` is the site's own address, e.g. https://example.netlify.app.
+ * Starts a job: hands it to the background function. Locally, where there is none, runs it now.
+ * When hosted, never runs it inside the request (the host would cut it off): if the background
+ * function doesn't accept the job, the job fails with a message saying what it answered.
+ * `origin` is the site's own address, e.g. https://example.netlify.app.
  */
-export async function startJob(db: DB, id: string, origin: string, fetcher: typeof fetch = fetch): Promise<void> {
+export async function startJob(db: DB, id: string, origin: string, fetcher: typeof fetch = fetch, hosted = isHosted()): Promise<void> {
+  const fail = (why: string) => db.update(aiJobs).set({ status: "failed", error: why, finishedAt: new Date() }).where(and(eq(aiJobs.id, id), eq(aiJobs.status, "pending")));
   if (process.env.AI_JOBS_BACKGROUND !== "false") {
     try {
       const res = await fetcher(`${origin}/.netlify/functions/ai-job-background`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }), signal: AbortSignal.timeout(8000),
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }), signal: AbortSignal.timeout(5000),
       });
       if (res.status === 202) return;
-      // 404 or 405 where there is no background function (local development): run it here.
-      if (res.status !== 404 && res.status !== 405) console.error("Background function answered", res.status, "- running the job in this request instead");
+      if (hosted) {
+        console.error("Background function answered", res.status);
+        await fail(`Claude's background worker didn't start (it answered ${res.status}${res.status === 404 ? ": not deployed" : res.status === 200 ? ": it ran as an ordinary function, so background functions may not be available on this Netlify plan" : ""}).`);
+        return;
+      }
     } catch (e) {
-      console.error("Couldn't reach the background function - running the job in this request instead", e);
+      if (hosted) {
+        console.error("Couldn't reach the background function", e);
+        await fail(`Claude's background worker couldn't be reached (${(e as Error).name === "TimeoutError" ? "no answer within 5 seconds, so it probably ran as an ordinary function: background functions may not be available on this Netlify plan" : (e as Error).message}).`);
+        return;
+      }
     }
   }
   await runJob(db, id);
