@@ -48,7 +48,7 @@ export default function FitPage({ params }: { params: Promise<{ processId: strin
             </tbody>
           </table>
         </div>
-        <p className="muted" style={{ marginTop: 12, fontSize: 13 }}>Cell colour: green favours an agent, grey is neutral, amber counts against. Fit score: coral 80 and above, light coral 60–79. High error risk caps the suggestion at L2.</p>
+        <p className="muted" style={{ marginTop: 12, fontSize: 13 }}>Cell colour: light petrol favours an agent, grey is neutral, amber counts against. Fit score: mid petrol for 80 and above, light petrol for 60–79. High error risk caps the suggestion at L2.</p>
       </section>
     </>
   );

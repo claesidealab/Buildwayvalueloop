@@ -4,7 +4,7 @@
  * Decision map for the AI-native design: triggers on the left, decisions in three lanes
  * (person, AI agent, system). Drag a decision sideways to reorder it or into another lane to
  * change who makes it. Drag from its right edge to another decision to add a "then" arrow.
- * Hand-overs are drawn dashed in rust; set them in the inspector.
+ * Hand-overs are drawn dashed in the primary colour; set them in the inspector.
  */
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
