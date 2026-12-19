@@ -3,7 +3,7 @@
 - Read `docs/PLAN.md` and `docs/ARCHITECTURE.md` before larger changes.
 - Keep `src/domain` free of React and Next.js imports. Any change to the value model or fit scoring needs a test in `src/domain/*.test.ts`, and an update to the formula block in `docs/ARCHITECTURE.md`.
 - Nothing customer-service-specific belongs in `src/domain` or shared components; put it in `src/templates`.
-- Brand: tokens live at the top of `src/app/globals.css` (cream, dark green ink, rust accent, Bricolage Grotesque and Instrument Sans). Stage colours: Find = sage, Build = coral, Run = dark green. Lanes use the same colours: human = dark green, agent = coral, system = sage.
+- Brand: Buildway Design (the shared design system, also used by Sales Engine). Tokens live at the top of `src/app/globals.css`: white neutral ground (near-black `#121211` in dark mode), petrol as the main colour (primary buttons petrol-600, soft petrol for the active menu item and selections), copper only for what is new or unread (never buttons or links), Plus Jakarta Sans throughout. Page headings sit in the petrol band. Buttons and fields 8px radius, cards and bands 16px, badges 6px. Stage colours: Find = light petrol, Build = mid petrol, Run = dark petrol. Lanes use the same colours: human = dark petrol, agent = mid petrol, system = light petrol. Status colours always come with a word or icon.
 - Mark example or placeholder data as such in the UI.
 - Database: change `src/server/db/schema.ts`, then `npx drizzle-kit generate --name <change>` and commit the migration. Never edit an existing migration.
 - All data access goes through `src/server/repo.ts` (workspace content), `src/server/access.ts` (users, sessions, members) and `src/server/strategy-repo.ts` (strategy plan), scoped by workspace.
