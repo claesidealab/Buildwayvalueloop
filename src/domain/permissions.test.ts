@@ -31,6 +31,12 @@ describe("permissions", () => {
     expect(can(null, "design.comment")).toBe(false);
   });
 
+  it("lets every role answer flow assessments, but only strategy editors analyse and apply them", () => {
+    for (const r of ["viewer", "process-owner", "customer-admin", "advisor"] as const) expect(can(r, "assessment.answer")).toBe(true);
+    expect(can("process-owner", "strategy.edit")).toBe(false);
+    expect(can(null, "assessment.answer")).toBe(false);
+  });
+
   it("denies everything without a role", () => {
     expect(can(null, "workspace.read")).toBe(false);
   });

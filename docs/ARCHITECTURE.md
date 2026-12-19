@@ -164,12 +164,12 @@ Agent fit (`src/domain/fit.ts`) scores 0–100 from four ratings (volume, rule-b
 - **Developer sign-in:** signs in as an existing example user; on by default only outside production.
 - **CSRF:** cookies are `SameSite=Lax`, and `src/middleware.ts` refuses non-GET API calls whose `Origin` is another site.
 
-| Role | Read | Comment on steps | Edit designs and assumptions | Upload actuals | Approve baselines | Manage members | Edit strategy | Reset example |
-|---|---|---|---|---|---|---|---|---|
-| Viewer | ✓ | ✓ | | | | | | |
-| Process owner | ✓ | ✓ | ✓ | ✓ | | | | |
-| Admin (customer) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | |
-| Buildway advisor | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Role | Read | Comment on steps | Answer flow assessments | Edit designs and assumptions | Upload actuals | Approve baselines | Manage members | Edit strategy | Reset example |
+|---|---|---|---|---|---|---|---|---|---|
+| Viewer | ✓ | ✓ | ✓ | | | | | | |
+| Process owner | ✓ | ✓ | ✓ | ✓ | ✓ | | | | |
+| Admin (customer) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| Buildway advisor | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 Permissions live in `src/domain/permissions.ts`. Every API route calls `guard(workspace, permission)` in `src/server/http.ts`, which signs the user in from the cookie and checks the role. The UI hides or disables what the role can't do, but the server is what enforces it. A workspace always keeps at least one admin or advisor.
 
@@ -190,7 +190,7 @@ Permissions live in `src/domain/permissions.ts`. Every API route calls `guard(wo
 - Comments: `step_comments` holds discussion per step (author name kept if the user is removed), resolved or open. They come with the process in the workspace state and show on the canvas as a count of open comments.
 - Agent registry: `agents` has one row per agent-carried step (name as in telemetry, platform, owner, model, status planned/shadow/live/paused, EU AI Act risk class, monthly budget, token prices). Telemetry is stored as actuals with source `telemetry`; when CSV and telemetry give the same month, metric and step, the latest import wins.
 - AI-native design: `native_designs` holds one JSON design per process (outcome, measures, triggers, decisions, what's gone, source, whether the value case uses it). Saves are cleaned with `normaliseDesign`; creation, the value-case switch and discarding are logged. Claude's first proposal comes from `src/server/native-propose.ts` (structured output from the mapped steps and optional notes) and is shown for review; nothing is saved until it's accepted. Without a key, the template's example design is offered instead. Decisions have no comment threads yet (comments are per step).
-- Claude jobs: proposals, as-is drafts and flow discovery can take a minute or more, longer than Netlify lets an ordinary function run (it ignores `maxDuration`). So the route checks access and input, saves a row in `ai_jobs` and starts it; the page polls `GET /api/workspaces/:ws/ai-jobs/:id` (`runAiJob` in `src/lib/store.tsx`). On Netlify the job runs in the background function `netlify/functions/ai-job-background.mts` (answered 202 at once, up to 15 minutes; `pg` and PGlite stay unbundled and the migrations ship with it, see `netlify.toml`). Without a background function (local development answers 404/405) the job runs inside the request. A job runs once, only its creator can read it, jobs stuck for 16 minutes are reported as failed, and jobs older than a day are removed.
+- Claude jobs: proposals, as-is drafts, flow discovery and flow analyses can take a minute or more, longer than Netlify lets an ordinary function run (it ignores `maxDuration`). So the route checks access and input, saves a row in `ai_jobs` and starts it; the page polls `GET /api/workspaces/:ws/ai-jobs/:id` (`runAiJob` in `src/lib/store.tsx`). On Netlify the job runs in the background function `netlify/functions/ai-job-background.mts` (answered 202 at once, up to 15 minutes; `pg` and PGlite stay unbundled and the migrations ship with it, see `netlify.toml`). Without a background function (local development answers 404/405) the job runs inside the request. A job runs once, only its creator can read it, jobs stuck for 16 minutes are reported as failed, and jobs older than a day are removed.
 - Map import: `importMap` adds several steps and arrows in one transaction, after the steps already on the map. Used for the AI-drafted as-is map (`src/server/process-draft.ts`, Claude with structured output, reviewed before adding) and BPMN files.
 - Every change writes an `audit_log` row: design edits, assumptions, baselines, uploads, and member and workspace changes. The History page shows them in plain language.
 - The example workspace (`acme-support`) is seeded on first request and can be reset; real workspaces cannot.
@@ -235,6 +235,12 @@ Workspace calls return the full workspace state (`WorkspaceState` in `src/lib/ap
 | POST | `/api/workspaces/:ws/strategy/decisions` | `{ kind, attendees, text }` | strategy.edit |
 | POST | `/api/workspaces/:ws/strategy/flows/:flowId/process` | – (creates an empty process and links it) | strategy.edit + design.edit |
 | POST | `/api/workspaces/:ws/strategy/discover` | `{ text }`: starts a Claude job that suggests flows; answers `{ job }`, nothing saved | strategy.edit |
+| GET | `/api/workspaces/:ws/strategy/assessments` | per flow: respondents, coverage, recommendation, analysed | workspace.read |
+| GET | `/api/workspaces/:ws/strategy/flows/:flow/assessment` | documents, everyone's answers, result computed on the server, Claude's analysis | workspace.read |
+| PUT | `/api/workspaces/:ws/strategy/flows/:flow/assessment` | `{ role, answers }`: the signed-in person's interview answers | assessment.answer |
+| PUT | `/api/workspaces/:ws/strategy/flows/:flow/assessment/material` | `{ material }`: process documentation for the flow | strategy.edit |
+| POST | `/api/workspaces/:ws/strategy/flows/:flow/assessment/analyse` | starts a Claude job; the analysis is saved with the flow | strategy.edit |
+| POST | `/api/workspaces/:ws/strategy/flows/:flow/assessment/apply` | sets the flow's ratings and decision from the computed result | strategy.edit |
 
 Errors: 400 invalid input, 401 not signed in, 403 role doesn't allow it, 404 not found or not a member, 409 conflict, 422 CSV with problems.
 
@@ -248,7 +254,35 @@ The client store (`src/lib/store.tsx`) applies changes optimistically, sends sli
 - AI discovery (`src/server/discovery.ts`) calls Claude (`claude-opus-5-5`, structured output, server-side fallback on refusal) with the material people paste. It needs `ANTHROPIC_API_KEY`; without it the endpoint answers 503 and the screen says how to turn it on. Suggestions are shown for review and saved only when someone adds them.
 - Bottom-up check: a scenario flow linked to a process shows that process's value case beside the top-down estimate, on the same basis (before running costs), with a button to use it in the scenario.
 - Gates can carry a measure (a linked process, a metric, a target). The scenario page checks it against uploaded actuals and suggests met or missed; the room still decides.
+- Flow assessments (`src/domain/assessment.ts`, storage in `flow_assessments` and `assessment_answers`): documents pasted per flow and a 21-question interview that each person answers separately. The result is computed on the server from everyone's answers; "Apply" writes the ratings and decision into the plan. Claude's analysis (`src/server/assess-flow.ts`) is advisory: ratings with quoted evidence, contradictions, questions to ask next and a first AI-native hypothesis, which the process's AI-native tab offers as notes for its proposal.
 - The strategy plan is loaded for the whole workspace, so monitoring and the overview measure against the chosen scenario's timing.
+
+### Flow assessment formulas
+
+```
+Answers from several people are combined per question: median of numbers and of choice scores (each option scores 0–1).
+
+hours / yr      = cases / month × 12 × hands-on minutes ÷ 60
+value           = 0.7 × clamp(log10(hours ÷ 500) ÷ log10(40)) + 0.3 × cost of delay      (500 h → 0, 20,000 h → 1)
+volume          = clamp(log10(cases / yr ÷ 1,000) ÷ 2)                                     (1,000 → 0, 100,000 → 1)
+flow efficiency = hands-on hours ÷ lead time hours
+waiting         = 0.5 × (1 − clamp(efficiency ÷ 0.5)) + 0.25 × handovers + 0.25 × rework
+agent fit       = mean(standard cases, written rules, data in systems, knowledge base, API access)
+evidence        = kind of work (information work 1, judgement 0.45, physical 0.1)
+risk            = mean(cost of a wrong decision, irreversibility, rights affected)
+readiness       = mean(owner, appetite, frontline involved)
+A dimension uses the parts that have answers; weights are renormalised. Rating: high ≥ 0.66, medium ≥ 0.33, else low.
+
+Recommendation, first rule that matches:
+  coverage < 50% of the non-text questions                                  → none yet
+  value < 0.3                                                               → leave for now
+  standard ≥ 0.9 and rules ≥ 0.9 and data in systems ≥ 0.9 and waiting < 0.4 → fixed rules (improve)
+  risk ≥ 0.75 and agent fit < 0.5                                           → improve today's steps (To-be)
+  value ≥ 0.45 and waiting ≥ 0.45 and agent fit ≥ 0.4 and evidence ≥ 0.45   → redesign AI-native
+  otherwise                                                                 → improve today's steps (To-be)
+Cautions: readiness < 0.4, risk ≥ 0.6, agent fit < 0.4 with a redesign or To-be recommendation.
+Disagreement: choice scores ≥ 0.5 apart, or numbers a factor 2 apart.
+```
 
 ## Current gaps
 

@@ -52,3 +52,11 @@ export const decisionSchema = z.object({
 }).strict();
 
 export const discoverSchema = z.object({ text: z.string().min(20, "Describe the company or paste notes: at least a few sentences").max(60_000) }).strict();
+
+export const answersSchema = z.object({
+  role: text(80),
+  answers: z.record(z.string().max(40), z.union([z.number().min(0).max(1e9), z.string().max(1000)]))
+    .refine((a) => Object.keys(a).length <= 60, "Too many answers"),
+}).strict();
+
+export const materialSchema = z.object({ material: z.string().max(100_000, "Paste at most 100,000 characters") }).strict();

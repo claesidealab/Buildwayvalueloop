@@ -40,6 +40,8 @@ export function describeActivity(action: string, s: Subject, names: { process: (
     case "edge.removed": return `removed an arrow in ${proc}`;
     case "strategy.decision": return `recorded a ${s.kind} decision: ${s.text}`;
     case "strategy.process_created": return `created the process ${s.flow} from the strategy`;
+    case "assessment.answered": return `answered the assessment of ${s.flow}`;
+    case "assessment.applied": return `applied the assessment of ${s.flow} to the flow inventory (${({ "ai-native": "redesign AI-native", "to-be": "improve today's steps", rules: "automate with fixed rules", leave: "leave for now" } as Record<string, string>)[String(s.recommendation)] ?? s.recommendation})`;
     default: return action;
   }
 }

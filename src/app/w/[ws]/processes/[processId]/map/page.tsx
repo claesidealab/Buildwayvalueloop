@@ -15,6 +15,9 @@ import { StepComments } from "@/components/StepComments";
 import { MapDraft } from "@/components/MapDraft";
 import { exportBpmn, parseBpmn } from "@/domain/bpmn";
 import { NativeDesigner } from "@/components/NativeDesigner";
+import { useStrategy } from "@/lib/strategy-store";
+import { call } from "@/lib/store";
+import { hypothesisNotes, type FlowAnalysis } from "@/domain/assessment";
 
 const FIT_LABELS: Array<[keyof FitFactors, string]> = [["volume", "Volume"], ["ruleBased", "Rule-based"], ["dataReady", "Data ready"], ["errorRisk", "Error risk"]];
 const RATINGS: Rating[] = ["low", "medium", "high"];
@@ -53,6 +56,15 @@ export default function MapPage({ params }: { params: Promise<{ processId: strin
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [bpmnMsg, setBpmnMsg] = useState<string | null>(null);
   useEffect(() => setConfirmRemove(false), [sel, view]);
+  const { plan } = useStrategy();
+  const flow = plan?.flows.find((f) => f.processId === processId) ?? null;
+  const [hypothesis, setHypothesis] = useState<{ flowName: string; notes: string; href: string } | null>(null);
+  useEffect(() => {
+    if (view !== "ai-native" || !flow) return;
+    call<{ analysis: FlowAnalysis | null }>("GET", `/api/workspaces/${slug}/strategy/flows/${flow.id}/assessment`)
+      .then((a) => setHypothesis(a.analysis ? { flowName: flow.name, notes: hypothesisNotes(flow.name, a.analysis), href: `/w/${slug}/strategy/assess/${flow.id}` } : null))
+      .catch(() => setHypothesis(null));
+  }, [view, flow?.id, flow?.name, slug]); // eslint-disable-line react-hooks/exhaustive-deps
   if (loading) return null;
   if (!process || !value) return <NotFound />;
 
@@ -70,7 +82,7 @@ export default function MapPage({ params }: { params: Promise<{ processId: strin
         <PageHead dot="find" eyebrow={`Find · ${process.name}`} title="Map and redesign"
           sub="AI-native: the process rebuilt around the outcome and the decisions needed to reach it, not today's steps." />
         <NativeDesigner process={process} value={value} editable={editable} tabs={tabs} comparePath={path(`/processes/${process.id}/compare`)}
-          onSave={(d) => saveNative(process.id, d)} onDelete={() => deleteNative(process.id)} onPropose={(notes) => proposeNative(process.id, notes)} />
+          onSave={(d) => saveNative(process.id, d)} onDelete={() => deleteNative(process.id)} onPropose={(notes) => proposeNative(process.id, notes)} hypothesis={hypothesis} />
       </>
     );
   }

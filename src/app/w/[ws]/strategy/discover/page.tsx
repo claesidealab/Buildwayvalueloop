@@ -153,6 +153,7 @@ export default function DiscoverPage() {
                     <input type="checkbox" checked={!!f.isNew} disabled={!editable} onChange={(e) => setFlow(f.id, (x) => ({ ...x, isNew: e.target.checked }))} />
                     Doesn't exist today
                   </label>
+                  <Link className="btn btn-sm" href={path(`/strategy/assess/${f.id}`)}>Assess</Link>
                   {hasProcess ? <Link className="btn btn-sm" href={path(`/processes/${f.processId}/map`)}>Open process map</Link>
                     : (f.decision === "redesign" || f.decision === "build") && editable && can("design.edit")
                       ? <button className="btn btn-sm btn-pri" onClick={() => toProcess(f.id)}>Map this flow</button> : null}

@@ -1,7 +1,7 @@
 /**
  * Claude jobs that outlast a web request.
  *
- * A proposal, draft or discovery can take a minute or more, longer than hosts let a web
+ * A proposal, draft, discovery or flow analysis can take a minute or more, longer than hosts let a web
  * request run (Netlify stops ordinary functions after a few seconds). So the request saves a
  * job and starts it, and the page polls GET /api/workspaces/:ws/ai-jobs/:id until it's done.
  *
@@ -19,11 +19,15 @@ import { DiscoveryDeclinedError, DiscoveryUnavailableError, discoverFlows } from
 import { draftMap } from "./process-draft";
 import { proposeNative, type ProcessForProposal } from "./native-propose";
 import { NotFoundError } from "./repo";
+import { analyseFlow, type AssessInput } from "./assess-flow";
+import { saveAnalysis } from "./strategy-repo";
+import type { FlowAnalysis } from "@/domain/assessment";
 
 export type AiJobInput =
   | { kind: "native"; process: ProcessForProposal; notes: string }
   | { kind: "draft"; text: string; processName: string }
-  | { kind: "discover"; text: string; existingNames: string[] };
+  | { kind: "discover"; text: string; existingNames: string[] }
+  | { kind: "assess"; flowId: string; assessment: AssessInput };
 
 export type AiJobStatus = "pending" | "running" | "done" | "failed";
 
@@ -39,6 +43,7 @@ export const runInput: Runner = async (input) => {
     case "native": return { design: await proposeNative(input.process, input.notes) };
     case "draft": return { draft: await draftMap(input.text, input.processName) };
     case "discover": return { flows: await discoverFlows(input.text, input.existingNames) };
+    case "assess": return { analysis: await analyseFlow(input.assessment) };
   }
 };
 
@@ -52,7 +57,10 @@ export async function runJob(db: DB, id: string, run: Runner = runInput): Promis
   const [job] = await db.update(aiJobs).set({ status: "running" }).where(and(eq(aiJobs.id, id), eq(aiJobs.status, "pending"))).returning();
   if (!job) return; // already claimed, finished or unknown
   try {
-    const result = await run(job.input as AiJobInput);
+    const input = job.input as AiJobInput;
+    const result = await run(input);
+    // An analysis is kept with the flow, so it's there for everyone and after the page is closed.
+    if (input.kind === "assess") await saveAnalysis(db, job.workspaceId, input.flowId, (result as { analysis: FlowAnalysis }).analysis);
     await db.update(aiJobs).set({ status: "done", result, finishedAt: new Date() }).where(eq(aiJobs.id, id));
   } catch (e) {
     const readable = e instanceof DiscoveryUnavailableError || e instanceof DiscoveryDeclinedError;

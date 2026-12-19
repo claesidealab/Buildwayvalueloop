@@ -25,6 +25,8 @@ interface StrategyStore {
   recordDecision: (d: Pick<StrategyDecision, "kind" | "attendees" | "text">) => Promise<boolean>;
   createProcess: (flowId: string) => Promise<string | null>;
   discover: (text: string) => Promise<SuggestedFlow[]>;
+  /** Sets a flow's ratings and decision from its assessment (computed on the server). */
+  applyAssessment: (flowId: string) => Promise<boolean>;
 }
 
 const Ctx = createContext<StrategyStore | null>(null);
@@ -86,6 +88,10 @@ export function StrategyProvider({ children }: { children: ReactNode }) {
         const r = await call<{ processId: string; stored: Stored }>("POST", `${base}/flows/${flowId}/process`);
         apply(r.stored); await refresh(); return r.processId;
       } catch (e) { setError(`Could not create the process: ${(e as Error).message}`); return null; }
+    },
+    applyAssessment: async (flowId) => {
+      try { apply(await call<Stored>("POST", `${base}/flows/${flowId}/assessment/apply`)); setError(null); return true; }
+      catch (e) { setError(`Could not apply the assessment: ${(e as Error).message}`); return false; }
     },
     discover: async (text) => (await runAiJob<{ flows: SuggestedFlow[] }>(slug, `${base}/discover`, { text })).flows,
   }), [plan, error, saving, can, flush, apply, base, refresh]);

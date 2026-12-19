@@ -65,6 +65,7 @@ export function StrategyTabs() {
   const tabs = [
     { href: path("/strategy"), label: "Overview" },
     { href: path("/strategy/discover"), label: "Discover flows" },
+    { href: path("/strategy/assess"), label: "Assess flows", match: path("/strategy/assess") },
     { href: chosen ? path(`/strategy/scenarios/${chosen}`) : path("/strategy"), label: "Scenarios", match: path("/strategy/scenarios") },
     { href: path("/strategy/ambition"), label: "Ambition and decisions" },
   ];

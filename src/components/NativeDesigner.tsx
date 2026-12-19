@@ -61,9 +61,11 @@ interface Props {
   onSave: (d: NativeDesign) => void;
   onDelete: () => void;
   onPropose: (notes: string) => Promise<NativeDesign>;
+  /** The flow assessment's AI-native hypothesis as notes for Claude, if the flow has been analysed. */
+  hypothesis?: { flowName: string; notes: string; href: string } | null;
 }
 
-export function NativeDesigner({ process, value, editable, tabs, comparePath, onSave, onDelete, onPropose }: Props) {
+export function NativeDesigner({ process, value, editable, tabs, comparePath, onSave, onDelete, onPropose, hypothesis }: Props) {
   const [proposal, setProposal] = useState<NativeDesign | null>(null);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
@@ -86,6 +88,13 @@ export function NativeDesigner({ process, value, editable, tabs, comparePath, on
 
   const proposeBox = (
     <div className="nask">
+      {hypothesis && (
+        <p className="nhyp">
+          <a href={hypothesis.href}>The assessment of {hypothesis.flowName}</a> has a first AI-native hypothesis.{" "}
+          {notes === hypothesis.notes ? <span className="ok">Added to the notes below.</span>
+            : <button type="button" className="linkbtn" onClick={() => setNotes(hypothesis.notes)}>Start from it</button>}
+        </p>
+      )}
       <label className="field" htmlFor="native-notes">
         <span>Anything Claude should know? (optional)</span>
         <textarea id="native-notes" rows={3} value={notes} maxLength={20000} placeholder="Goals, policies, limits, systems, what customers complain about…" onChange={(e) => setNotes(e.target.value)} />

@@ -7,6 +7,7 @@ import { check, uniqueIndex, boolean, doublePrecision, integer, jsonb, pgEnum, p
 import type { Assumptions, StepDefinition } from "@/domain/types";
 import type { StrategyPlan } from "@/domain/strategy";
 import type { NativeDesign } from "@/domain/native";
+import type { Answers, FlowAnalysis } from "@/domain/assessment";
 
 export const memberRole = pgEnum("member_role", ["advisor", "customer_admin", "process_owner", "viewer"]);
 export const processStage = pgEnum("process_stage", ["not_started", "find", "build", "run"]);
@@ -251,5 +252,29 @@ export const aiJobs = pgTable("ai_jobs", {
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 }, (t) => [
   check("ai_jobs_status", sql`${t.status} in ('pending', 'running', 'done', 'failed')`),
-  check("ai_jobs_kind", sql`${t.kind} in ('native', 'draft', 'discover')`),
+  check("ai_jobs_kind", sql`${t.kind} in ('native', 'draft', 'discover', 'assess')`),
 ]);
+
+/**
+ * Assessment of a strategy flow: the documents pasted for it and Claude's analysis.
+ * Flows live inside the strategy plan, so flow_id is the plan's flow id (no foreign key).
+ */
+export const flowAssessments = pgTable("flow_assessments", {
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  flowId: text("flow_id").notNull(),
+  material: text("material").notNull().default(""),
+  analysis: jsonb("analysis").$type<FlowAnalysis>(),
+  analysedAt: timestamp("analysed_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [primaryKey({ columns: [t.workspaceId, t.flowId] })]);
+
+/** One person's interview answers for a flow. */
+export const assessmentAnswers = pgTable("assessment_answers", {
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  flowId: text("flow_id").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: text("role").notNull().default(""),
+  answers: jsonb("answers").$type<Answers>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.workspaceId, t.flowId, t.userId] })]);

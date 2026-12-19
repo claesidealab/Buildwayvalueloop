@@ -192,3 +192,103 @@ describe("AI-native proposal", () => {
     if (tok) process.env.ANTHROPIC_AUTH_TOKEN = tok;
   });
 });
+
+import { applyAssessment, assessmentInput, getAssessment, listAssessments, saveAnalysis, saveAnswers, saveMaterial } from "./strategy-repo";
+import { analyseFlow, assertAssessable, toAnalysis, type AssessInput } from "./assess-flow";
+import { users as usersTable } from "./db/schema";
+import { eq as eq2 } from "drizzle-orm";
+import { createJob, runJob } from "./ai-jobs";
+
+describe("flow assessments", () => {
+  const FLOW = "request-to-resolution";
+  const strong = {
+    casesPerMonth: 5000, minutesPerCase: 12, delayCost: 2, leadTimeHours: 48, handovers: 2, rework: 1,
+    standardShare: 1, rulesWritten: 1, workType: 2, dataDigital: 1, knowledge: 1, systemsAccess: 1,
+    errorCost: 1, reversible: 0, regulated: 0, owner: 2, appetite: 1, frontline: 1, outcome: "Solved, and the customer knows",
+  };
+
+  it("keeps each person's answers, computes the result on the server and drops invalid answers", async () => {
+    const [bo] = await db.insert(usersTable).values({ email: "bo@example.com", name: "Bo" }).returning();
+    await saveAnswers(db, WS, FLOW, advisor, { role: "Process owner", answers: { ...strong, handovers: 9, junk: 3 } as never });
+    const v = await saveAnswers(db, WS, FLOW, bo.id, { role: "Agent", answers: { ...strong, leadTimeHours: 6 } });
+    expect(v.respondents.map((r) => r.name).sort()).toEqual(["Bo", "Buildway advisor"]);
+    expect(v.mine?.role).toBe("Agent");
+    expect(v.respondents.find((r) => r.userId === advisor)!.answers).not.toHaveProperty("junk");
+    expect(v.respondents.find((r) => r.userId === advisor)!.answers).not.toHaveProperty("handovers");
+    expect(v.result.respondents).toBe(2);
+    expect(v.result.divergent.map((d) => d.id)).toContain("leadTimeHours");
+    // Answering again replaces, not adds.
+    const again = await saveAnswers(db, WS, FLOW, bo.id, { role: "Agent", answers: strong });
+    expect(again.respondents).toHaveLength(2);
+    expect((await listAssessments(db, WS))[FLOW]).toEqual({ respondents: 2, recommendation: "ai-native", coverage: 1, analysed: false });
+    const acts = await listActivity(db, WS);
+    expect(acts.filter((a) => a.action === "assessment.answered")).toHaveLength(2);
+  });
+
+  it("rejects unknown flows", async () => {
+    await expect(saveAnswers(db, WS, "nope", advisor, { role: "", answers: {} })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(getAssessment(db, WS, "nope", advisor)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("applies the computed ratings and decision to the flow", async () => {
+    await expect(applyAssessment(db, WS, FLOW, advisor)).rejects.toBeInstanceOf(ConflictError);
+    await saveAnswers(db, WS, FLOW, advisor, { role: "Owner", answers: { ...strong, workType: 0 } });
+    const before = (await getStrategy(db, WS)).version;
+    const { plan, version } = await applyAssessment(db, WS, FLOW, advisor);
+    expect(version).toBe(before + 1);
+    const flow = plan.flows.find((f) => f.id === FLOW)!;
+    expect(flow.decision).toBe("improve");
+    expect(flow.scores).toEqual({ value: "high", evidence: "low", waiting: "high", volume: "high" });
+    expect(flow.rationale).toMatch(/^From the assessment \(1 person\)/);
+  });
+
+  it("stores the documents and the analysis from a job, scoped to the workspace", async () => {
+    await saveMaterial(db, WS, FLOW, "Tickets arrive by email and wait in a shared queue for triage.", advisor);
+    await saveAnswers(db, WS, FLOW, advisor, { role: "Owner", answers: strong });
+    const input = await assessmentInput(db, WS, FLOW);
+    expect(input.material).toMatch(/shared queue/);
+    expect(input.respondents).toHaveLength(1);
+    const [{ id: wsId }] = await db.select({ id: workspaces.id }).from(workspaces).where(eq2(workspaces.slug, WS));
+    const job = await createJob(db, wsId, advisor, { kind: "assess", flowId: FLOW, assessment: input });
+    await runJob(db, job, async () => ({ analysis: analysis }));
+    const v = await getAssessment(db, WS, FLOW, advisor);
+    expect(v.analysis?.summary).toBe("Redesign it.");
+    expect(v.analysedAt).not.toBeNull();
+    expect(v.material).toMatch(/shared queue/);
+    expect((await listAssessments(db, WS))[FLOW].analysed).toBe(true);
+    // Another workspace doesn't see it.
+    const [other] = await db.insert(workspaces).values({ slug: "other-ws", name: "Other" }).returning();
+    await saveAnalysis(db, other.id, FLOW, { ...analysis, summary: "Other" });
+    expect((await getAssessment(db, WS, FLOW, advisor)).analysis?.summary).toBe("Redesign it.");
+  });
+
+  const analysis = {
+    summary: "Redesign it.", ratings: [{ dimension: "waiting" as const, rating: "high" as const, evidence: "wait in a shared queue" }],
+    contradictions: [], gaps: [{ question: "How long is triage?", why: "Lead time" }],
+    hypothesis: { outcome: "Solved", decisions: [{ question: "Who is it?", lane: "agent" as const, why: "Data lookup" }], removed: ["Triage queue"] },
+  };
+
+  it("cleans Claude's analysis and sends the answers and material", async () => {
+    const a = toAnalysis({ ...analysis, ratings: [...analysis.ratings, { dimension: "waiting", rating: "low", evidence: "dup" }] });
+    expect(a.ratings).toHaveLength(1);
+    const input: AssessInput = { flow: { name: "Support", area: "", description: "" }, material: "Tickets wait in a shared queue.", respondents: [{ name: "Ana", role: "Owner", answers: strong }], result: (await import("@/domain/assessment")).assess([{ name: "Ana", role: "Owner", answers: strong }]) };
+    let sent: { model: string; messages: Array<{ content: unknown }> } | undefined;
+    const fake = { beta: { messages: { parse: async (params: never) => { sent = params; return { stop_reason: "end_turn", parsed_output: analysis }; } } } } as unknown as DiscoveryClient;
+    expect((await analyseFlow(input, fake)).hypothesis.removed).toEqual(["Triage queue"]);
+    expect(sent!.model).toBe("claude-opus-5-5");
+    const content = String(sent!.messages[0].content);
+    expect(content).toContain("shared queue");
+    expect(content).toContain("Ana (Owner)");
+    expect(content).toContain("Four or more");
+  });
+
+  it("needs something to read, and explains how to turn it on without a key", async () => {
+    const empty: AssessInput = { flow: { name: "x", area: "", description: "" }, material: "", respondents: [], result: (await import("@/domain/assessment")).assess([]) };
+    expect(() => assertAssessable(empty)).toThrow(/Paste some process documentation/);
+    const key = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+    const tok = process.env.ANTHROPIC_AUTH_TOKEN; delete process.env.ANTHROPIC_AUTH_TOKEN;
+    await expect(analyseFlow({ ...empty, material: "x".repeat(50) })).rejects.toThrow(/ANTHROPIC_API_KEY/);
+    if (key) process.env.ANTHROPIC_API_KEY = key;
+    if (tok) process.env.ANTHROPIC_AUTH_TOKEN = tok;
+  });
+});
