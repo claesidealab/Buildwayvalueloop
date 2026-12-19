@@ -7,6 +7,7 @@ import { call, useWorkspace } from "@/lib/store";
 import type { MeResponse } from "@/lib/api-types";
 import { ROLES } from "@/domain/permissions";
 import { Logo } from "./Logo";
+import { ThemeToggle } from "./ThemeToggle";
 
 const STAGES: Array<{ seg: string; label: string; dot: "find" | "build" | "run" }> = [
   { seg: "map", label: "Find · Map & redesign", dot: "find" },
@@ -66,6 +67,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {link(path("/members"), "Members")}
           {link(path("/history"), "History")}
         </nav>
+        <ThemeToggle />
         <div className="rail-foot">
           {state && (
             <span className="role"><span className="dot d-run" />{state.me.name} · {roleLabel}</span>

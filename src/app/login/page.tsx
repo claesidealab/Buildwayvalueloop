@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Logo } from "@/components/Logo";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { ROLES } from "@/domain/permissions";
 import type { Role } from "@/domain/types";
 
@@ -46,6 +47,7 @@ export default function LoginPage() {
 
   return (
     <main className="login">
+      <div className="login-theme"><ThemeToggle /></div>
       <div className="login-card">
         <Logo href="/login" />
         <div>

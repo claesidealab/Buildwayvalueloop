@@ -251,7 +251,7 @@ input[type=range] { width: 100%; accent-color: var(--rust); }
 .banner { margin: 0; padding: 12px 16px; border-radius: 12px; border: 2px solid var(--rust); background: var(--surface); color: var(--ink); font-weight: 600; }
 
 /* sign-in, members, read-only */
-.login { min-height: 100%; display: grid; place-items: center; padding-block: 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.login { position: relative; min-height: 100%; display: grid; place-items: center; padding-block: 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .login-card { width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--line); border-radius: 22px; padding: 32px; display: flex; flex-direction: column; gap: 22px; box-shadow: var(--shadow); }
 .login-card h1 { font-size: 36px; font-weight: 800; margin-top: 6px; }
 .login-card .sub { color: var(--muted); margin-top: 6px; }
@@ -749,3 +749,9 @@ p a, .muted a { color: var(--link); }
 .rec-rules { background: var(--human); color: var(--on-human); }
 @media (max-width: 560px) { .ph { padding: 20px; } }
 .hero .ph { background: none; border: 0; min-height: 0; padding: 0; }
+
+/* Light / dark switch: light is the default and matches the Buildway slides */
+.theme-toggle { align-self: flex-start; }
+.theme-toggle button { padding: 5px 12px; font-size: 13px; }
+.login-theme { position: absolute; top: 16px; right: 16px; }
+@media (max-width: 820px) { .rail .theme-toggle { margin-left: auto; align-self: center; } }
